@@ -19,48 +19,17 @@ UK_TZ = ZoneInfo('Europe/London')
 
 
 def wait_until_midnight_uk():
-    """
-    Wait until exactly midnight UK time (Europe/London), then return True.
-    
-    Handles three scenarios:
-      1. Midnight is in the future and <= 75 minutes away: wait for it.
-         (75 min covers both cron triggers during GMT + GitHub cron delays of ~30 min)
-      2. Midnight already passed recently (within the grace window): proceed immediately.
-         (handles delayed GitHub starts after midnight)
-      3. Otherwise: wrong cron trigger for this timezone period, return False.
-    
-    Uses coarse sleeping until the last 5 seconds, then tight polling for
-    sub-200ms precision at the midnight boundary.
-    """
+    """Wait for Saturday's release or proceed immediately during Saturday UK time."""
     now_uk = datetime.now(UK_TZ)
-    
-    # Calculate today's midnight and tomorrow's midnight
-    today_midnight = now_uk.replace(hour=0, minute=0, second=0, microsecond=0)
-    next_midnight = today_midnight + timedelta(days=1)
-    
-    # How long since today's midnight, and how long until next midnight
-    secs_since_midnight = (now_uk - today_midnight).total_seconds()
-    secs_until_midnight = (next_midnight - now_uk).total_seconds()
-    
-    logging.info(f"Current UK time: {now_uk.strftime('%Y-%m-%d %H:%M:%S %Z')}")
-    logging.info(f"Seconds since today's midnight: {secs_since_midnight:.1f} ({secs_since_midnight/60:.1f} min)")
-    logging.info(f"Seconds until next midnight: {secs_until_midnight:.1f} ({secs_until_midnight/60:.1f} min)")
 
-    # Allow delayed post-midnight execution (default 2 hours).
-    # This covers occasional GitHub scheduling delays and runner queue time.
-    post_midnight_grace_minutes = int(os.getenv('POST_MIDNIGHT_GRACE_MINUTES', '120'))
-    post_midnight_grace_secs = post_midnight_grace_minutes * 60
-    
-    # Case 1: Midnight already passed but still in grace window - proceed immediately
-    if secs_since_midnight <= post_midnight_grace_secs:
-        logging.info(
-            f"Midnight was {secs_since_midnight:.0f}s ago "
-            f"(within {post_midnight_grace_minutes} min grace). Proceeding immediately!"
-        )
+    if now_uk.weekday() == 5:
+        logging.info("Saturday booking window is open. Proceeding immediately.")
         return True
-    
-    # Case 2: Midnight is coming up within 75 minutes - wait for it
-    if secs_until_midnight <= 4500:  # 75 minutes
+
+    next_midnight = now_uk.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    secs_until_midnight = (next_midnight - now_uk).total_seconds()
+
+    if now_uk.weekday() == 4 and secs_until_midnight <= 4500:
         logging.info(f"Midnight is {secs_until_midnight:.0f}s away ({secs_until_midnight/60:.1f} min). Waiting...")
         
         # Coarse sleep in chunks, then tight poll for the last 5 seconds
@@ -78,11 +47,7 @@ def wait_until_midnight_uk():
         logging.info(f"Midnight reached! Actual UK time: {actual_time.strftime('%H:%M:%S.%f')}")
         return True
     
-    # Case 3: Too far from midnight in either direction - wrong trigger
-    logging.info(
-        "Midnight is not within the valid window "
-        f"(past {post_midnight_grace_minutes} min or next 75 min). Wrong cron trigger."
-    )
+    logging.info("Outside the Saturday booking window in UK time.")
     return False
 
 
@@ -90,8 +55,7 @@ def calculate_booking_date():
     """
     Calculates a booking date exactly two weeks from today in UK time.
     
-    Called after midnight Saturday UK time, so datetime.now(UK_TZ) gives Saturday.
-    Two weeks from Saturday = the target Saturday for booking.
+    Friday pre-release runs and Saturday runs use the same Saturday as their base.
     
     Returns:
         datetime: The booking date (naive datetime for URL formatting)
@@ -101,8 +65,7 @@ def calculate_booking_date():
     # Use today's date at midnight as the base
     base_date = uk_now.replace(hour=0, minute=0, second=0, microsecond=0)
     
-    # If we're running on Friday night before midnight (shouldn't happen after wait,
-    # but handle for test mode), advance to Saturday
+    # Friday pre-release runs use the upcoming Saturday.
     if base_date.weekday() == 4:  # Friday
         base_date += timedelta(days=1)
     
@@ -547,22 +510,24 @@ def booking_worker(args):
         perform_login(page, username, password, user_label)
         logging.info(f"[{user_label}] Session pre-warmed and ready")
         
+        # Calculate the target before waiting so a run spanning midnight keeps its date.
+        booking_date = calculate_booking_date()
+
         # Phase 2: Wait for midnight (all workers wait in parallel)
         if not skip_midnight_wait:
             logging.info(f"[{user_label}] Waiting for midnight UK time...")
             if not wait_until_midnight_uk():
-                result['error'] = 'Wrong cron trigger - midnight UK not in valid window'
+                result['error'] = 'Outside the Saturday booking window in UK time'
                 logging.info(f"[{user_label}] {result['error']}")
                 # Signal secondary so it doesn't hang waiting
                 if is_primary and not primary_done_event.is_set():
                     primary_done_event.set()
                 return result
-            logging.info(f"[{user_label}] *** MIDNIGHT - GO! ***")
+            logging.info(f"[{user_label}] Saturday booking window is open")
         else:
             logging.info(f"[{user_label}] Skipping midnight wait (test/manual mode)")
         
         # Phase 3: Navigate to booking date
-        booking_date = calculate_booking_date()
         formatted_date = booking_date.strftime('%Y-%m-%d')
         result['date'] = formatted_date
         

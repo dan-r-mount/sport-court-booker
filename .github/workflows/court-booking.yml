@@ -5,7 +5,6 @@ on:
     # Two schedules to cover both GMT and BST, firing ~10min before midnight UK time:
     # GMT period (late Oct - late Mar): 23:50 UTC Fri = 23:50 UK Fri -> 10min to midnight
     # BST period (late Mar - late Oct): 22:50 UTC Fri = 23:50 UK Fri -> 10min to midnight
-    # The Python script has its own guard: exits immediately if midnight UK is >20min away.
     - cron: '50 23 * * 5'
     - cron: '50 22 * * 5'
   workflow_dispatch:
@@ -60,7 +59,7 @@ jobs:
           # Keep both cron entries, but allow only the one that maps to ~23:50 UK local time:
           #   - GMT (+0000): expect '50 23 * * 5'
           #   - BST (+0100): expect '50 22 * * 5'
-          # Also allow delayed execution into early Saturday in UK time.
+          # Also allow delayed execution throughout Saturday in UK time.
           EXPECTED_SCHEDULE=""
           if [ "$UK_OFFSET" = "+0000" ]; then
             EXPECTED_SCHEDULE="50 23 * * 5"
@@ -79,11 +78,11 @@ jobs:
           fi
 
           # Friday window: only expected schedule should run.
-          # Saturday early fallback: allow either known schedule in case GitHub delayed/start skew.
+          # Saturday fallback: accept either known cron throughout Saturday UK time.
           if [ "$UK_DAY_NUM" = "5" ] && [ "$UK_HOUR" -ge 22 ] && [ "$IS_EXPECTED_SCHEDULE" = "true" ]; then
             IS_VALID="true"
             echo "Valid: Friday window with expected cron for UK offset ($UK_OFFSET)"
-          elif [ "$UK_DAY_NUM" = "6" ] && [ "$UK_HOUR" -le 2 ] && [ "$IS_KNOWN_SCHEDULE" = "true" ]; then
+          elif [ "$UK_DAY_NUM" = "6" ] && [ "$IS_KNOWN_SCHEDULE" = "true" ]; then
             IS_VALID="true"
             echo "Valid: Saturday delayed fallback for known cron ($EVENT_SCHEDULE)"
           else

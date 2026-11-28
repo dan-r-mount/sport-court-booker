@@ -8,7 +8,7 @@ The system runs automatically at the following times:
 
 ### Saturday Bookings
 - **Cron**: Two schedules fire ~10 minutes before midnight UK time (Friday night): `22:50` and `23:50` UTC so it works in both GMT and BST.
-- **Execution**: The script waits until exactly midnight UK time, then books as fast as possible.
+- **Execution**: The script waits for midnight if it starts before the release. If it starts during Saturday UK time, it books immediately.
 - **Time slots**: Tries primary block 11:00 + 12:00 first; if 11:00 is unavailable, falls back to 12:00 + 13:00. User1 books the first hour, User2 the second (same court preferred).
 
 ## System Design
@@ -17,8 +17,8 @@ The system runs automatically at the following times:
 The system uses:
 
 1. **Dual cron schedules** (Friday 22:50 and 23:50 UTC) so one of them is ~10 minutes before midnight UK in both GMT and BST.
-2. **Workflow timing check**: Allows Friday 22:00–23:59 or Saturday 00:00–05:59 UK time.
-3. **Python wait-until-midnight**: Script waits until exactly midnight UK time (sub-second precision), then runs the booking. If midnight is more than 20 minutes away, it exits (wrong cron for current period).
+2. **Workflow timing check**: Allows Friday 22:00–23:59 or Saturday 00:00–23:59 UK time.
+3. **Python wait-until-midnight**: On Friday, the script waits for midnight if the release is at most 75 minutes away. On Saturday, it proceeds immediately through 23:59 UK time.
 4. **Pre-warm**: User1 is logged in before midnight so the actual booking runs immediately at 00:00.
 
 Manual runs (workflow_dispatch) can use **Test mode** to skip the midnight wait and run immediately.
@@ -68,7 +68,7 @@ Manual runs (workflow_dispatch) can use **Test mode** to skip the midnight wait 
 2. You should see the "Sport Court Booking" workflow
 3. Click "Enable workflow"
 
-The workflow will run at the scheduled time; the script waits until midnight UK then books immediately.
+The workflow accepts delayed scheduled runs throughout Saturday UK time.
 
 GitHub disables scheduled workflows after 60 days without repository activity. Pushing a new commit to the default branch re-enables the schedule.
 
